@@ -1,53 +1,23 @@
-/* BudgetOS Jarvis Knowledge Bridge v1
- * Local-first import/export for Gemini-authored memory, project and voice JSON.
- * This does not fine-tune Gemma or claim automatic Google Drive writes.
+/* BudgetOS Jarvis Knowledge Bridge v1.1
+ * Local-first Gemini JSON import/export, retrieval and speech-profile assistance.
+ * Does not fine-tune Gemma or claim automatic Google Drive writes.
  */
 (()=>{'use strict';
 const KEY='budgetos-jarvis-knowledge-v1';
 const defaults=()=>({schema_version:1,updated_at:null,memory:null,project:null,voice:null,profile:null,history:[]});
-const read=()=>{try{return {...defaults(),...(JSON.parse(localStorage.getItem(KEY)||'{}'))}}catch(_){return defaults()}};
-let state=read();
-const save=()=>{state.updated_at=new Date().toISOString();localStorage.setItem(KEY,JSON.stringify(state));};
-const parse=(text,type)=>{
- const v=JSON.parse(text);if(!v||typeof v!=='object'||Array.isArray(v))throw Error('The selected file must contain a JSON object.');
- const checks={
-  memory:()=>v.memory_type==='budgetos_jarvis_memory'&&Array.isArray(v.preferences)&&Array.isArray(v.decisions),
-  project:()=>v.project_name==='BudgetOS'&&Array.isArray(v.features)&&Array.isArray(v.development_tasks),
-  voice:()=>v.profile_type==='jarvis_personal_voice_profile'&&Array.isArray(v.custom_vocabulary)&&Array.isArray(v.speech_recognition_corrections),
-  profile:()=>v&&typeof v==='object'&&!Array.isArray(v)
- };
- if(!checks[type]||!checks[type]())throw Error('This JSON does not match the expected '+type+' file structure.');
- return v;
-};
+let state;try{state={...defaults(),...(JSON.parse(localStorage.getItem(KEY)||'{}'))}}catch(_){state=defaults()}
+const save=()=>{state.updated_at=new Date().toISOString();localStorage.setItem(KEY,JSON.stringify(state))};
+const parse=(text,type)=>{const v=JSON.parse(text);if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Select a JSON object.');const ok={memory:()=>v.memory_type==='budgetos_jarvis_memory'&&Array.isArray(v.preferences)&&Array.isArray(v.decisions),project:()=>v.project_name==='BudgetOS'&&Array.isArray(v.features)&&Array.isArray(v.development_tasks),voice:()=>v.profile_type==='jarvis_personal_voice_profile'&&Array.isArray(v.custom_vocabulary)&&Array.isArray(v.speech_recognition_corrections),profile:()=>true};if(!ok[type]||!ok[type]())throw Error('JSON structure does not match the expected '+type+' file.');return v};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const toast=m=>{if(typeof window.toast==='function')window.toast(m);else if(typeof window.showToast==='function')window.showToast(m);else console.info('[Jarvis]',m)};
+const toast=m=>{if(typeof window.toast==='function')window.toast(m);else console.info('[Jarvis]',m)};
 function download(name,obj){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1500)}
-function items(v){if(!v)return[];return Object.entries(v).flatMap(([k,x])=>Array.isArray(x)?x.map(y=>typeof y==='string'?y:JSON.stringify(y)):[])}
-function knowledgeText(){return [...items(state.memory),...items(state.project),...items(state.voice)].join('\n')}
-function relevant(q){const words=String(q||'').toLowerCase().split(/[^a-z0-9\u0B80-\u0BFF]+/).filter(x=>x.length>2);const lines=knowledgeText().split('\n').filter(Boolean);return lines.map(t=>({t,s:words.filter(w=>t.toLowerCase().includes(w)).length})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,4).map(x=>x.t)}
-function addPanel(){
- const host=document.getElementById('jarvis');if(!host||document.getElementById('jarvisKnowledgePanel'))return;
- const panel=document.createElement('details');panel.id='jarvisKnowledgePanel';panel.className='card';panel.style.marginTop='12px';
- panel.innerHTML='<summary style="cursor:pointer;font-size:12px;font-weight:700">Jarvis Knowledge · Import Gemini files</summary><p style="font-size:10px;opacity:.75">Import the canonical JSON files created by Gemini. Files remain on this device until you export or synchronise them.</p><div style="display:grid;gap:8px"><label style="font-size:11px">Personal memory JSON <input data-knowledge-file="memory" type="file" accept=".json,application/json"></label><label style="font-size:11px">BudgetOS project JSON <input data-knowledge-file="project" type="file" accept=".json,application/json"></label><label style="font-size:11px">Personal voice profile JSON <input data-knowledge-file="voice" type="file" accept=".json,application/json"></label><label style="font-size:11px">Jarvis profile JSON <input data-knowledge-file="profile" type="file" accept=".json,application/json"></label><button type="button" id="jarvisKnowledgeExport" class="secondary">Export Jarvis knowledge bundle</button><small id="jarvisKnowledgeStatus" aria-live="polite"></small></div>';
- const chat=host.querySelector('#chatLog');(chat||host).after(panel);
- panel.querySelectorAll('[data-knowledge-file]').forEach(input=>input.addEventListener('change',async()=>{
-  const f=input.files?.[0];if(!f)return;const type=input.dataset.knowledgeFile;
-  try{const v=parse(await f.text(),type);state[type]=v;save();panel.querySelector('#jarvisKnowledgeStatus').textContent=type+' imported and validated locally.';toast(type+' knowledge imported.')}
-  catch(e){panel.querySelector('#jarvisKnowledgeStatus').textContent='Import failed: '+e.message;toast('Could not import '+type+' JSON.')}
-  input.value='';
- }));
- panel.querySelector('#jarvisKnowledgeExport').addEventListener('click',()=>{save();download('budgetos-jarvis-knowledge-bundle.json',state)});
- const status=panel.querySelector('#jarvisKnowledgeStatus');
- status.textContent=['memory','project','voice','profile'].filter(k=>state[k]).join(', ')+' loaded locally.'||'No Gemini knowledge files imported yet.';
-}
-function integrateReply(){
- if(typeof window.jarvisReply==='function'&&!window.jarvisReply.__knowledgeBridge){
-  const original=window.jarvisReply;
-  const wrapped=function(q){const base=original.call(this,q),hits=relevant(q);return hits.length?base+'\n\nFrom your imported Jarvis knowledge: '+hits.join(' · '):base};
-  wrapped.__knowledgeBridge=true;window.jarvisReply=wrapped;
- }
-}
-function init(){addPanel();integrateReply();if(!document.getElementById('jarvisKnowledgeStyles')){const s=document.createElement('style');s.id='jarvisKnowledgeStyles';s.textContent='#jarvisKnowledgePanel{font-size:12px}#jarvisKnowledgePanel input{display:block;width:100%;margin-top:5px;font-size:11px}#jarvisKnowledgePanel summary{padding:3px 0}';document.head.appendChild(s)}}
+function allLines(v){return v?Object.entries(v).flatMap(([k,x])=>Array.isArray(x)?x.map(y=>typeof y==='string'?y:JSON.stringify(y)):[]):[]}
+function knowledgeText(){return [...allLines(state.memory),...allLines(state.project),...allLines(state.voice)].join('\n')}
+function relevant(q){const words=String(q||'').toLowerCase().split(/[^a-z0-9\u0B80-\u0BFF]+/).filter(x=>x.length>2),lines=knowledgeText().split('\n').filter(Boolean);return lines.map(t=>({t,s:words.filter(w=>t.toLowerCase().includes(w)).length})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,4).map(x=>x.t)}
+function corrections(text){let out=String(text||''),v=state.voice||{};const rows=[...(v.custom_vocabulary||[]),...(v.speech_recognition_corrections||[])];rows.forEach(x=>{if(typeof x==='string')return;const from=x.heard||x.recognised||x.recognized||x.incorrect||x.variant,to=x.correct||x.intended||x.canonical||x.preferred;if(from&&to)out=out.replace(new RegExp(from.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi'),to)});return out}
+function addPanel(){const host=document.getElementById('jarvis');if(!host||document.getElementById('jarvisKnowledgePanel'))return;const p=document.createElement('details');p.id='jarvisKnowledgePanel';p.className='card';p.style.marginTop='12px';p.innerHTML='<summary style="cursor:pointer;font-size:12px;font-weight:700">Jarvis Knowledge · Gemini memory</summary><p style="font-size:10px;opacity:.75">Import the canonical JSON files created by Gemini. Imported knowledge stays on this device until exported or synchronised.</p><div style="display:grid;gap:8px"><label style="font-size:11px">Personal memory JSON<input data-kfile="memory" type="file" accept=".json,application/json"></label><label style="font-size:11px">BudgetOS project JSON<input data-kfile="project" type="file" accept=".json,application/json"></label><label style="font-size:11px">Personal voice profile JSON<input data-kfile="voice" type="file" accept=".json,application/json"></label><label style="font-size:11px">Jarvis profile JSON<input data-kfile="profile" type="file" accept=".json,application/json"></label><label style="font-size:11px">Speech input language<select id="jarvisKnowledgeSpeechLanguage" style="display:block;width:100%;margin-top:5px"><option value="ta-IN">Tamil</option><option value="en-IN">English (India)</option></select></label><button type="button" id="jarvisKnowledgeExport" class="secondary">Export Jarvis knowledge bundle</button><small id="jarvisKnowledgeStatus" aria-live="polite"></small></div>';const chat=host.querySelector('#chatLog');(chat||host).after(p);p.querySelectorAll('[data-kfile]').forEach(input=>input.addEventListener('change',async()=>{const f=input.files?.[0];if(!f)return;const type=input.dataset.kfile;try{state[type]=parse(await f.text(),type);save();p.querySelector('#jarvisKnowledgeStatus').textContent=type+' imported and validated locally.';toast(type+' knowledge imported.')}catch(e){p.querySelector('#jarvisKnowledgeStatus').textContent='Import failed: '+e.message;toast('Could not import '+type+' JSON.')}input.value=''}));p.querySelector('#jarvisKnowledgeExport').addEventListener('click',()=>{save();download('budgetos-jarvis-knowledge-bundle.json',state)});p.querySelector('#jarvisKnowledgeSpeechLanguage').value=state.profile?.speech_input_language||'ta-IN';p.querySelector('#jarvisKnowledgeSpeechLanguage').addEventListener('change',e=>{state.profile={...(state.profile||{}),speech_input_language:e.target.value};save()});p.querySelector('#jarvisKnowledgeStatus').textContent=['memory','project','voice','profile'].filter(k=>state[k]).join(', ')+' loaded locally.'}
+function integrate(){if(typeof window.jarvisReply==='function'&&!window.jarvisReply.__knowledgeBridge){const original=window.jarvisReply;const wrapped=function(q){const base=original.call(this,q),hits=relevant(q);return hits.length?base+'\n\nFrom your imported Jarvis knowledge: '+hits.join(' · '):base};wrapped.__knowledgeBridge=true;window.jarvisReply=wrapped}if(typeof window.startVoiceInput==='function'&&!window.startVoiceInput.__knowledgeBridge){const voice=function(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){toast('Voice input is not supported on this device.');return}const r=new SR(),sel=document.getElementById('jarvisKnowledgeSpeechLanguage');r.lang=sel?.value||state.profile?.speech_input_language||'ta-IN';r.interimResults=false;r.maxAlternatives=3;r.onresult=e=>{const input=document.getElementById('jarvisInput');if(input){input.value=corrections(e.results[0][0].transcript);input.focus()}};r.onerror=()=>toast('Voice recognition failed. Try switching the input language.');try{r.start()}catch(_){toast('Voice recognition is already running.')}};voice.__knowledgeBridge=true;window.startVoiceInput=voice}}
+function init(){addPanel();integrate();const s=document.createElement('style');s.id='jarvisKnowledgeStyles';s.textContent='#jarvisKnowledgePanel{font-size:12px}#jarvisKnowledgePanel input,#jarvisKnowledgePanel select{font-size:11px}#jarvisKnowledgePanel summary{padding:3px 0}';if(!document.getElementById(s.id))document.head.appendChild(s)}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
-window.BudgetOSJarvisKnowledge={get:()=>structuredClone(state),search:relevant,importFile:async(type,file)=>{const v=parse(await file.text(),type);state[type]=v;save();return true},export:()=>download('budgetos-jarvis-knowledge-bundle.json',state)};
+window.BudgetOSJarvisKnowledge={get:()=>JSON.parse(JSON.stringify(state)),search:relevant,correctSpeech:corrections,importFile:async(type,file)=>{state[type]=parse(await file.text(),type);save();return true},export:()=>download('budgetos-jarvis-knowledge-bundle.json',state)};
 })();
